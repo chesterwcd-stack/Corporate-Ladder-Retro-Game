@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- V2.0 - 5 Level Build -->
+    <title>Corporate Ladder V2.0</title>
+    <!-- V1 - Retro Font -->
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <!-- V2.3 "Juice" - Audio Engine -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background-color: #1a1a1a; /* Dark corporate gray */
+            font-family: 'Press+Start+2P', monospace;
+            color: #fff;
+            overflow: hidden; /* Hide scrollbars */
+        }
+        h1 {
+            font-size: 1.5rem;
+            color: #4CAF50; /* Carta Green */
+            text-shadow: 2px 2px #000;
+        }
+        #gameContainer {
+            width: 100%;
+            max-width: 800px; /* Max width for desktop */
+            aspect-ratio: 4 / 3; /* Classic 4:3 arcade aspect ratio */
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            background: #000;
+            border: 3px solid #fff;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            image-rendering: pixelated; /* Crisp pixels */
+            background-color: #224222; /* "Corporate Jungle" Green */
+        }
+        #controls {
+            margin-top: 15px;
+            font-size: 0.8rem;
+        }
+        #messageBox {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.85);
+            border: 4px solid #fff;
+            padding: 20px;
+            font-size: 1.5rem;
+            text-align: center;
+            display: none; /* Hidden by default */
+            z-index: 100;
+            line-height: 1.5;
+        }
+        #messageBox button {
+            font-family: 'Press Start 2P', monospace;
+            font-size: 1rem;
+            padding: 10px 20px;
+            margin-top: 20px;
+            background: #4CAF50;
+            border: 2px solid #fff;
+            color: #fff;
+            cursor: pointer;
+            text-shadow: 2px 2px #000;
+        }
+        #messageBox button:hover {
+            background: #3e8e41;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>CORPORATE LADDER</h1>
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+    </div>
+    <div id="controls">
+        [Arrow Keys] = Move | [Space] = Jump
+    </div>
+
+    <!-- The message box for game states (Title, Game Over, etc.) -->
+    <div id="messageBox">
+        <div id="messageTitle">TITLE</div>
+        <div id="messageText" style="font-size: 0.9rem; margin-top: 15px; line-height: 1.6;"></div>
+        <button id="messageButton">Start</button>
+    </div>
+
+    <script>
+        // --- V2.0 (Gold Master / 5-Level Build) ---
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const messageBox = document.getElementById('messageBox');
+        const messageTitle = document.getElementById('messageTitle');
+        const messageText = document.getElementById('messageText');
+        const messageButton = document.getElementById('messageButton');
+
+        let gameWidth, gameHeight;
+
+        // Game State
+        let gameState = 'TITLE'; // TITLE, PLAYING, LEVEL_CLEAR, GAME_OVER
+        let score = 0;
+        let highScore = 0;
+        let currentLevelIndex = 0; // Start from Level 1
+        let lives = 3;
+        let bonus = 0;
+        let bonusTimer;
+        let audioInitialized = false;
+
+        // Player Stats (V1.1 - Mario Physics)
+        const player = {
+            x: 50, y: 50, width: 20, height: 30,
+            vx: 0, vy: 0, speed: 4, jumpForce: 10,
+            canJump: false, isJumping: false, onLadder: false,
+            isCaffeinated: false, caffeineTimer: 0,
+            isInvincible: false, invincibilityTimer: 0,
+            facingRight: true,
+            color: '#4a90e2' // Carta Blue shirt
+        };
+
+        const gravity = 0.5;
+        const skillBounceForce = 6; // V1.6 - Skill bounce
+        const invincibilityDuration = 300; // V1.6
+        const caffeineDuration = 10000; // 10 seconds
+
+        const keys = {
+            ArrowLeft: false, ArrowRight: false, ArrowUp: false, ArrowDown: false, Space: false
+        };
+
+        // Game Elements
+        let platforms = [], enemies = [], collectibles = [], powerUps = [],
+            hazards = [], safeZones = [], goal = {}, ladders = [],
+            submitButtons = [], shredders = [], boss = null;
+            
+        let levelSalaryGoal = 0, totalSalaryInLevel = 0, collectedSalary = 0;
+
+        // --- V2.3 "Juice" - Particle Engine ---
+        let particlePool = [];
+        const MAX_PARTICLES = 50;
+
+        function initParticlePool() {
+            for (let i = 0; i < MAX_PARTICLES; i++) {
+                particlePool.push({
+                    x: 0, y: 0, vx: 0, vy: 0,
+                    life: 0, type: 'poof', color: '#fff'
+                });
+            }
+        }
+
+        function spawnParticle(x, y, type) {
+            for (let i = 0; i < MAX_PARTICLES; i++) {
+                const p = particlePool[i];
+                if (p.life <= 0) {
+                    p.x = x;
+                    p.y = y;
+                    if (type === 'poof') {
+                        p.vx = (Math.random() - 0.5) * 4;
+                        p.vy = (Math.random() - 0.5) * 4;
+                        p.life = 20; // 20 frames
+                        p.color = '#fff';
+                    } else if (type === 'score') {
+                        p.vx = 0;
+                        p.vy = -1; // Floats up
+                        p.life = 40;
+                        p.color = '#ffd700';
+                        p.text = '+100';
+                    }
+                    return; // Found a dead particle, reused it
+                }
+            }
+        }
+
+        function updateParticles() {
+            for (const p of particlePool) {
+                if (p.life > 0) {
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    p.life--;
+                }
+            }
+        }
+        
+        // --- V2.3 "Juice" - Audio Engine ---
+        let sfx_jump, sfx_stomp, sfx_coin, sfx_powerup, sfx_burnout, sfx_clang,
+            sfx_shred, sfx_level_clear, sfx_game_over, music_caffeine;
+            
+        function initAudio() {
+            sfx_jump = new Tone.Synth({ oscillator: { type: "triangle" }, envelope: { attack: 0.01, decay: 0.1, sustain: 0, release: 0.1 } }).toDestination();
+            sfx_stomp = new Tone.Synth({ oscillator: { type: "sawtooth" }, envelope: { attack: 0.01, decay: 0.2, sustain: 0, release: 0.1 } }).toDestination();
+            sfx_coin = new Tone.Synth({ oscillator: { type: "sine" }, envelope: { attack: 0.01, decay: 0.1, sustain: 0, release: 0.1 } }).toDestination();
+            sfx_powerup = new Tone.Synth({ envelope: { attack: 0.01, decay: 0.3, sustain: 0, release: 0.1 } }).toDestination();
+            sfx_burnout = new Tone.NoiseSynth({ noise: { type: "brown" }, envelope: { attack: 0.01, decay: 0.5, sustain: 0, release: 0.1 } }).toDestination();
+            sfx_clang = new Tone.Synth({ oscillator: { type: "square" }, envelope: { attack: 0.01, decay: 0.1, sustain: 0, release: 0.05 } }).toDestination();
+            sfx_shred = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.01, decay: 0.3, sustain: 0, release: 0.1 } }).toDestination();
+            
+            sfx_level_clear = new Tone.Sequence((time, note) => {
+                new Tone.Synth().toDestination().triggerAttackRelease(note, "8n", time);
+            }, ["C5", "E5", "G5", "C6"], "8n");
+            
+            sfx_game_over = new Tone.Sequence((time, note) => {
+                new Tone.Synth().toDestination().triggerAttackRelease(note, "4n", time);
+            }, ["G4", "F#4", "F4", "E4"], "4n");
+            
+            music_caffeine = new Tone.Sequence((time, note) => {
+                new Tone.Synth({oscillator: {type: 'square'}}).toDestination().triggerAttackRelease(note, "16n", time);
+            }, ["C5", "E5", "G5", "C6", "G5", "E5"], "16n").set({ loop: true, humanize: true });
+
+            audioInitialized = true;
+        }
+        
+        function playSound(sound, note = null) {
+            if (!audioInitialized) return;
+            if (sound === 'jump') sfx_jump.triggerAttackRelease("C5", "8n");
+            if (sound === 'stomp') sfx_stomp.triggerAttackRelease("G3", "8n");
+            if (sound === 'coin') sfx_coin.triggerAttackRelease("E6", "16n");
+            if (sound === 'powerup') sfx_powerup.triggerAttackRelease("C5", "8n").triggerAttackRelease("G5", "8n", "+0.1");
+            if (sound === 'burnout') sfx_burnout.triggerAttackRelease("4n");
+            if (sound === 'clang') sfx_clang.triggerAttackRelease("C3", "8n");
+            if (sound === 'shred') sfx_shred.triggerAttackRelease("2n");
+        }
+        
+        function playMusic(track) {
+            if (!audioInitialized) return;
+            stopMusic(); // V2.32 - Stop all tracks first
+            if (track === 'caffeine') music_caffeine.start(0);
+            if (track === 'level_clear') sfx_level_clear.start(0);
+            if (track === 'game_over') sfx_game_over.start(0);
+            Tone.Transport.start();
+        }
+        
+        function stopMusic() {
+            if (!audioInitialized) return;
+            music_caffeine.stop(0);
+            sfx_level_clear.stop(0);
+            sfx_game_over.stop(0);
+            Tone.Transport.stop();
+        }
+
+        // --- Level Definitions (5-Level V2.0 Demo) ---
+        const levels = [
+            // Level 1: INTERN (V1 - Stomp, Collect)
+            {
+                name: "INTERN", salaryGoalPercent: 0.5, bonus: 5000,
+                playerStart: { x: 50, y: 530 },
+                goal: { x: 730, y: 60, w: 40, h: 40 },
+                platforms: [ { x: 0, y: 570, w: 800, h: 30, type: 'g' }, { x: 150, y: 470, w: 200, h: 20, type: 'd' }, { x: 400, y: 370, w: 250, h: 20, type: 'v' }, { x: 200, y: 270, w: 150, h: 20, type: 'd' }, { x: 450, y: 170, w: 200, h: 20, type: 'v' }, { x: 700, y: 100, w: 80, h: 20, type: 'g' } ],
+                ladders: [ { x: 320, y: 470, h: 100 }, { x: 430, y: 270, h: 100 }, { x: 620, y: 170, h: 200 } ],
+                enemies: [ { x: 160, y: 440, type: 'Meeting', speed: 1 }, { x: 410, y: 340, type: 'Meeting', speed: 1.5 } ],
+                collectibles: [ { x: 180, y: 440 }, { x: 250, y: 440 }, { x: 420, y: 340 }, { x: 500, y: 340 }, { x: 220, y: 240 }, { x: 500, y: 140 }, { x: 550, y: 140 }, { x: 720, y: 70 } ]
+            },
+            // Level 2: JUNIOR ASSOC (V1 - Fast Enemies, Power-up)
+            {
+                name: "JNR ASSOC", salaryGoalPercent: 0.75, bonus: 6000,
+                playerStart: { x: 30, y: 530 },
+                goal: { x: 30, y: 60, w: 40, h: 40 },
+                platforms: [ { x: 0, y: 570, w: 800, h: 30, type: 'g' }, { x: 500, y: 470, w: 300, h: 20, type: 'd' }, { x: 0, y: 370, w: 400, h: 20, type: 'v' }, { x: 600, y: 270, w: 200, h: 20, type: 'g' }, { x: 200, y: 170, w: 400, h: 20, type: 'd' }, { x: 20, y: 100, w: 80, h: 20, type: 'g' } ],
+                ladders: [ { x: 520, y: 370, h: 100 }, { x: 370, y: 170, h: 200 }, { x: 770, y: 270, h: 200 } ],
+                enemies: [ { x: 510, y: 440, type: 'Client Call', speed: 3 }, { x: 100, y: 340, type: 'Client Call', speed: 3 }, { x: 210, y: 140, type: 'Meeting', speed: 2 } ],
+                collectibles: [ { x: 530, y: 440 }, { x: 600, y: 440 }, { x: 700, y: 440 }, { x: 50, y: 340 }, { x: 150, y: 340 }, { x: 250, y: 340 }, { x: 650, y: 240 }, { x: 750, y: 240 }, { x: 300, y: 140 }, { x: 400, y: 140 }, { x: 500, y: 140 }, { x: 50, y: 70 } ],
+                powerUps: [ { x: 700, y: 240, type: 'Coffee' } ]
+            },
+            // Level 3: MANAGER (V1 - Hazards, Safe Zones)
+            {
+                name: "MANAGER", salaryGoalPercent: 1.0, bonus: 7000,
+                playerStart: { x: 380, y: 530 },
+                goal: { x: 730, y: 60, w: 40, h: 40 },
+                platforms: [ { x: 0, y: 570, w: 800, h: 30, type: 'g' }, { x: 0, y: 470, w: 300, h: 20, type: 'd' }, { x: 500, y: 470, w: 300, h: 20, type: 'd' }, { x: 250, y: 370, w: 300, h: 20, type: 'v' }, { x: 0, y: 270, w: 200, h: 20, type: 'g' }, { x: 600, y: 270, w: 200, h: 20, type: 'g' }, { x: 300, y: 170, w: 200, h: 20, type: 'd' }, { x: 700, y: 100, w: 80, h: 20, type: 'g' } ],
+                ladders: [ { x: 270, y: 370, h: 100 }, { x: 530, y: 370, h: 100 }, { x: 170, y: 170, h: 100 }, { x: 630, y: 170, h: 100 }, { x: 470, y: 170, h: 200 } ],
+                enemies: [ { x: 10, y: 440, type: 'Client Call', speed: 3.5 }, { x: 510, y: 440, type: 'Client Call', speed: 3.5 }, { x: 260, y: 340, type: 'Meeting', speed: 2 } ],
+                collectibles: [ { x: 20, y: 440 }, { x: 100, y: 440 }, { x: 520, y: 440 }, { x: 600, y: 440 }, { x: 300, y: 340 }, { x: 400, y: 340 }, { x: 50, y: 240 }, { x: 150, y: 240 }, { x: 650, y: 240 }, { x: 750, y: 240 }, { x: 350, y: 140 }, { x: 450, y: 140 } ],
+                powerUps: [ { x: 400, y: 340, type: 'Coffee' } ],
+                hazards: [ { y: 420, speed: 4, nextSpawn: 3000, type: 'Slide' }, { y: 220, speed: 5, nextSpawn: 5000, type: 'Slide' } ],
+                safeZones: [
+                    { x: 100, y: 420, w: 80, h: 50 }, // V2.33 BUGFIX: Adjusted Y to cover player
+                    { x: 550, y: 420, w: 80, h: 50 }, // V2.33 BUGFIX: Adjusted Y to cover player
+                    { x: 50, y: 220, w: 80, h: 50 }  // V2.33 BUGFIX: Adjusted Y to cover player
+                ]
+            },
+            // Level 4: DIRECTOR (V2.1 - Stealth, Puzzle)
+            {
+                name: "DIRECTOR", salaryGoalPercent: 1.0, bonus: 8000,
+                playerStart: { x: 50, y: 530 },
+                goal: { x: 730, y: 60, w: 40, h: 40 },
+                platforms: [ 
+                    { x: 0, y: 570, w: 800, h: 30, type: 'g' }, 
+                    { x: 200, y: 470, w: 400, h: 20, type: 'd' }, 
+                    { x: 0, y: 370, w: 300, h: 20, type: 'v' }, 
+                    { x: 500, y: 270, w: 300, h: 20, type: 'g' }, 
+                    { x: 100, y: 170, w: 300, h: 20, type: 'd' }, 
+                    { x: 700, y: 100, w: 80, h: 20, type: 'g' } 
+                ],
+                ladders: [ 
+                    { x: 220, y: 370, h: 100 }, 
+                    { x: 530, y: 270, h: 200 }, 
+                    { x: 120, y: 170, h: 200 },
+                    { x: 720, y: 100, h: 170 } // V2.33 BUGFIX: Added missing ladder to goal
+                ],
+                enemies: [
+                    { x: 250, y: 440, type: 'Client Call', speed: 3 },
+                    { x: 150, y: 140, type: 'Meeting', speed: 2 },
+                    { x: 100, y: 340, type: 'HR', speed: 1.5, ai: 'boo', invincible: true } // V2.1 Enemy
+                ],
+                collectibles: [ { x: 230, y: 440 }, { x: 300, y: 440 }, { x: 400, y: 440 }, { x: 500, y: 440 }, { x: 50, y: 340 }, { x: 600, y: 240 }, { x: 700, y: 240 }, { x: 150, y: 140 }, { x: 250, y: 140 } ],
+                shredders: [ { x: 350, y: 485, w: 40, h: 15, isActive: false } ], // V2.1 Puzzle
+                submitButtons: [ { x: 550, y: 440, w: 30, h: 30, isHit: false, target: 0 } ]
+            },
+            // Level 5: C-SUITE (V2.2 - Boss Fight)
+            {
+                name: "C-SUITE", salaryGoalPercent: 1.0, bonus: 10000,
+                playerStart: { x: 380, y: 530 },
+                goal: { x: 380, y: 60, w: 40, h: 40, isBlocked: true },
+                boss: { x: 360, y: 100, w: 40, h: 50, vx: 2, attackTimer: 2000, alive: true }, // V2.2 Boss
+                platforms: [ 
+                    { x: 0, y: 570, w: 800, h: 30, type: 'g' }, 
+                    { x: 0, y: 450, w: 300, h: 20, type: 'g' }, 
+                    { x: 500, y: 450, w: 300, h: 20, type: 'g' }, 
+                    { x: 150, y: 370, w: 500, h: 20, type: 'v' }, // V2.35 BUGFIX: Moved from y:330 to y:370
+                    { x: 0, y: 210, w: 300, h: 20, type: 'g' }, 
+                    { x: 500, y: 210, w: 300, h: 20, type: 'g' }, 
+                    { x: 300, y: 150, w: 200, h: 20, type: 'd' } 
+                ],
+                ladders: [ { x: 270, y: 450, h: 120 }, { x: 530, y: 450, h: 120 }, { x: 180, y: 210, h: 120 }, { x: 620, y: 210, h: 120 } ],
+                enemies: [ { x: 160, y: 340, type: 'Client Call', speed: 4 }, { x: 510, y: 180, type: 'Client Call', speed: 4 } ], // y:300 -> y:340
+                collectibles: [], // No coins, just survive
+                hazards: [ { y: 0, speed: 3, nextSpawn: 3000, type: 'Redundancy' } ], // V2.2 Hazard
+                submitButtons: [ // V2.2 Win Condition
+                    { x: 50, y: 420, w: 30, h: 30, isHit: false },
+                    { x: 720, y: 420, w: 30, h: 30, isHit: false },
+                    { x: 50, y: 180, w: 30, h: 30, isHit: false }, // V2.36 BUGFIX: Was 'false' (string)
+                    { x: 720, y: 180, w: 30, h: 30, isHit: false }
+                ]
+            }
+        ];
+
+        // --- Game Loop & Drawing ---
+
+        function drawPlayer() {
+            // Invincibility Flash (V1.6)
+            if (player.isInvincible) {
+                ctx.fillStyle = (Math.floor(Date.now() / 100) % 2 === 0) ? '#FFFFFF' : (player.isCaffeinated ? '#FFD700' : player.color);
+            } else {
+                 ctx.fillStyle = player.isCaffeinated ? '#FFD700' : player.color; // Caffeinated = Gold
+            }
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            // Draw 'C' logo
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '14px "Press Start 2P"';
+            ctx.fillText('C', player.x + 4, player.y + 18);
+        }
+
+        function drawPlatforms() { platforms.forEach(p => { if (p.type === 'g') ctx.fillStyle = '#8B4513'; else if (p.type === 'd') ctx.fillStyle = '#593d2b'; else if (p.type === 'v') ctx.fillStyle = '#006400'; ctx.fillRect(p.x, p.y, p.w, p.h); }); }
+        function drawLadders() { ctx.fillStyle = '#B0B0B0'; ladders.forEach(l => { const rungSpacing = 15; for (let y = l.y; y < l.y + l.h; y += rungSpacing) ctx.fillRect(l.x - 7, y, 14, 2); ctx.fillRect(l.x - 7, l.y, 2, l.h); ctx.fillRect(l.x + 5, l.y, 2, l.h); }); }
+        
+        function drawEnemies() {
+            enemies.forEach(e => {
+                if (e.type === 'Meeting') { ctx.fillStyle = '#E0E0E0'; ctx.fillRect(e.x, e.y, e.w, e.h); ctx.fillStyle = '#FF0000'; ctx.fillRect(e.x, e.y, e.w, 5); }
+                else if (e.type === 'Client Call') { ctx.fillStyle = '#FF0000'; ctx.fillRect(e.x, e.y, e.w, e.h); }
+                else if (e.type === 'HR') { ctx.fillStyle = '#f7e7ad'; ctx.fillRect(e.x, e.y, e.w, e.h); ctx.fillStyle = '#FF0000'; ctx.fillRect(e.x + 10, e.y + 5, 5, 10); } // V2.1
+                
+                // V2.1 - Hover Text
+                if (e.hoverText) {
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.font = '10px "Press Start 2P"';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(e.hoverText, e.x + e.w / 2, e.y - 5);
+                }
+            });
+        }
+        
+        function drawBoss() {
+            if (boss && boss.alive) {
+                // Golden chair
+                ctx.fillStyle = '#FFD700';
+                ctx.fillRect(boss.x, boss.y, boss.w, boss.h);
+                // CEO sprite
+                ctx.fillStyle = '#c0c0c0';
+                ctx.fillRect(boss.x + 10, boss.y - 15, 20, 20);
+                // Hover text
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = '10px "Press Start 2P"';
+                ctx.textAlign = 'center';
+                ctx.fillText('CEO', boss.x + boss.w / 2, boss.y - 25);
+            }
+        }
+
+        function drawPuzzles() {
+            shredders.forEach(s => {
+                ctx.fillStyle = s.isActive ? '#FF0000' : '#505050';
+                ctx.fillRect(s.x, s.y, s.w, s.h);
+            });
+            submitButtons.forEach(b => {
+                ctx.fillStyle = b.isHit ? '#FF0000' : '#00FF00'; // V2.2 - isHit
+                ctx.fillRect(b.x, b.y, b.w, b.h);
+            });
+        }
+
+        function drawCollectibles() { ctx.fillStyle = '#FFD700'; collectibles.forEach(c => { if (!c.collected) { ctx.beginPath(); ctx.arc(c.x + c.r, c.y + c.r, c.r, 0, Math.PI * 2); ctx.fill(); } }); }
+        function drawPowerUps() { powerUps.forEach(p => { if (!p.collected) { if (p.type === 'Coffee') { ctx.fillStyle = '#6f4e37'; ctx.fillRect(p.x, p.y, p.w, p.h); } } }); }
+        
+        function drawHazards() {
+            hazards.forEach(h => {
+                if (h.active) {
+                    if (h.type === 'Slide') { ctx.fillStyle = '#FFFFFF'; }
+                    else if (h.type === 'Redundancy') { ctx.fillStyle = '#d4c0a1'; } // V2.2
+                    ctx.fillRect(h.x, h.y, h.w, h.h);
+                }
+            });
+        }
+        
+        function drawSafeZones() { ctx.fillStyle = 'rgba(200, 200, 200, 0.15)'; safeZones.forEach(z => ctx.fillRect(z.x, z.y, z.w, z.h)); }
+        
+        function drawGoal() {
+            if (goal.isBlocked) { ctx.fillStyle = '#808080'; }
+            // V2.38 BUGFIX: Boss level (4) bypasses salary check
+            else if (collectedSalary >= levelSalaryGoal || (currentLevelIndex === 4 && !goal.isBlocked)) {
+                ctx.fillStyle = Math.floor(Date.now() / 200) % 2 === 0 ? '#FFD700' : '#FFA500'; 
+            }
+            else { ctx.fillStyle = '#B8860B'; }
+            ctx.fillRect(goal.x, goal.y, goal.w, goal.h);
+        }
+        
+        function drawParticles() {
+            for (const p of particlePool) {
+                if (p.life > 0) {
+                    ctx.globalAlpha = p.life / (p.type === 'score' ? 40 : 20);
+                    ctx.fillStyle = p.color;
+                    if (p.type === 'poof') {
+                        ctx.fillRect(p.x, p.y, 4, 4);
+                    } else if (p.type === 'score') {
+                        ctx.font = '10px "Press Start 2P"';
+                        ctx.textAlign = 'center';
+                        ctx.fillText(p.text, p.x, p.y);
+                    }
+                    ctx.globalAlpha = 1.0;
+                }
+            }
+        }
+
+        function drawHUD() {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '16px "Press Start 2P"';
+            ctx.textAlign = 'left';
+            ctx.fillText(`SCORE: ${score}`, 10, 30);
+            ctx.fillText(`SALARY: $${collectedSalary} / $${levelSalaryGoal}`, 10, 55);
+            ctx.fillText(`BURNOUT: ${'|'.repeat(lives)}`, 10, 80); // V2.34 Vibe change
+            ctx.textAlign = 'right';
+            ctx.fillText(`LEVEL: ${currentLevelIndex + 1} (${levels[currentLevelIndex].name})`, gameWidth - 10, 30);
+            ctx.fillText(`BONUS: ${bonus}`, gameWidth - 10, 55);
+            if (player.isCaffeinated) {
+                ctx.textAlign = 'center';
+                ctx.fillText(`CAFFEINATED: ${Math.ceil(player.caffeineTimer / 1000)}`, gameWidth / 2, 30);
+            }
+            // V2.2 - Boss Win Condition
+            if (currentLevelIndex === 4) { // Boss Level
+                let buttonsHit = submitButtons.filter(b => b.isHit).length;
+                ctx.textAlign = 'center';
+                ctx.fillText(`SERVERS: [${buttonsHit}/4]`, gameWidth / 2, 80);
+            }
+        }
+
+        // --- Update & Physics ---
+
+        function updatePlayer(deltaTime) {
+            // Update timers
+            if (player.isInvincible) { player.invincibilityTimer -= deltaTime; if (player.invincibilityTimer <= 0) player.isInvincible = false; }
+            if (player.isCaffeinated) { player.caffeineTimer -= deltaTime; if (player.caffeineTimer <= 0) { player.isCaffeinated = false; player.jumpForce = 10; stopMusic(); } }
+
+            // --- Ladder Logic ---
+            player.onLadder = false;
+            let climbSpeed = 3;
+            for (const l of ladders) {
+                if (player.x + player.width / 2 > l.x - 7 && player.x + player.width / 2 < l.x + 7 && player.y + player.height > l.y && player.y < l.y + l.h) {
+                    player.onLadder = true; break;
+                }
+            }
+
+            if (player.onLadder) {
+                player.vy = 0; player.isJumping = false;
+                if (keys.ArrowUp) player.y -= climbSpeed;
+                if (keys.ArrowDown) player.y += climbSpeed;
+            } else { player.vy += gravity; }
+            
+            // --- Horizontal Movement (V1.1 - Mario Steer) ---
+            if (keys.ArrowLeft) { player.vx = -player.speed; player.facingRight = false; }
+            else if (keys.ArrowRight) { player.vx = player.speed; player.facingRight = true; }
+            else player.vx = 0;
+            player.x += player.vx;
+            
+            // --- Jumping ---
+            if (keys.Space && (player.canJump || player.onLadder)) {
+                let jumpMod = player.isCaffeinated ? 1.4 : 1; // V1.2
+                player.vy = -player.jumpForce * jumpMod;
+                player.canJump = false; player.isJumping = true;
+                keys.Space = false; // Prevent holding jump
+                if (player.onLadder) player.onLadder = false;
+                playSound('jump');
+            }
+
+            player.y += player.vy;
+            player.canJump = false;
+
+            // --- Screen Boundaries ---
+            if (player.x < 0) player.x = 0;
+            if (player.x + player.width > gameWidth) player.x = gameWidth - player.width;
+            if (player.y > gameHeight + 50) handleBurnout(); // Fell off bottom
+
+            // --- Platform Collisions (V1.5 - Smoothed) ---
+            platforms.forEach(p => {
+                if (player.y + player.height > p.y && player.y < p.y + p.h) {
+                    // V1.5 - Side Collision (prevents snagging)
+                    const prevX = player.x - player.vx;
+                    if (prevX + player.width <= p.x && player.x + player.width > p.x) { player.x = p.x - player.width; player.vx = 0; }
+                    else if (prevX >= p.x + p.w && player.x < p.x + p.w) { player.x = p.x + p.w; player.vx = 0; }
+                }
+                if (player.x + player.width > p.x && player.x < p.x + p.w) {
+                    // Top/Bottom Collision
+                    const prevY = player.y - player.vy;
+                    if (prevY + player.height <= p.y && player.y + player.height > p.y) { player.y = p.y - player.height; player.vy = 0; player.canJump = true; player.isJumping = false; } 
+                    else if (prevY >= p.y + p.h && player.y < p.y + p.h) { player.y = p.y + p.h; player.vy = 0; }
+                }
+            });
+        }
+        
+        function updateEnemies() {
+            enemies.forEach(e => {
+                // V2.1 - AI Types
+                if (e.ai === 'boo') {
+                    // V2.12 - Platform lock
+                    let onPlatform = false;
+                    let atEdge = false;
+                    for(const p of platforms) {
+                        if (Math.abs((e.y + e.h) - p.y) < 5 && e.x >= p.x && e.x + e.w <= p.x + p.w) {
+                            onPlatform = true;
+                            if ( (e.vx < 0 && e.x + e.vx < p.x) || (e.vx > 0 && e.x + e.w + e.vx > p.x + p.w) ) {
+                                atEdge = true;
+                            }
+                            break;
+                        }
+                    }
+                    // Is player's back turned?
+                    if ( (player.facingRight && player.x < e.x) || (!player.facingRight && player.x > e.x) ) {
+                        // Lure
+                        e.vx = (player.x > e.x ? 1 : -1) * e.speed;
+                        if (atEdge && onPlatform) e.vx = 0; // V2.12 fix
+                    } else {
+                        e.vx = 0; // Stop
+                    }
+                } else {
+                    // V1 - Patrol AI
+                    let hitWall = false;
+                    platforms.forEach(p => {
+                        if (Math.abs((e.y + e.h) - p.y) < 5 && e.x >= p.x && e.x + e.w <= p.x + p.w) {
+                            if (e.x + e.w + e.vx > p.x + p.w || e.x + e.vx < p.x) hitWall = true;
+                        }
+                    });
+                    if (hitWall || e.x < 0 || e.x + e.w > gameWidth) e.vx = -e.vx;
+                }
+                e.x += e.vx;
+
+                // --- Collision with Player ---
+                // V2.38 - Check for "Safe Zone"
+                let inSafeZone = false;
+                for(const z of safeZones) { if (isColliding(player, z)) { inSafeZone = true; break; } }
+                
+                if (isColliding(player, e) && !player.isInvincible && !inSafeZone) { // V2.38 - Added safe zone check
+                    const prevPlayerBottom = (player.y - player.vy) + player.height;
+                    if (player.vy > 0 && prevPlayerBottom <= e.y + 5) {
+                        if (e.invincible) { // V2.1
+                            playSound('clang');
+                            player.vy = -skillBounceForce; // Bounce off
+                        } else {
+                            // STOMP!
+                            e.toRemove = true;
+                            score += 100;
+                            spawnParticle(e.x + e.w/2, e.y + e.h/2, 'poof'); // V2.3
+                            player.vy = -skillBounceForce; // V1.6
+                            player.isInvincible = true; // V1.6
+                            player.invincibilityTimer = invincibilityDuration;
+                            playSound('stomp');
+                        }
+                    } else {
+                        handleBurnout();
+                    }
+                }
+            });
+            enemies = enemies.filter(e => !e.toRemove);
+        }
+        
+        function updateBoss(deltaTime) {
+            if (!boss) return; // V2.38 - Check if boss exists
+            
+            if (!boss.alive) {
+                // V2.38 - Boss "fall" animation
+                boss.y += 5; // Fall
+                return;
+            }
+            // Patrol
+            boss.x += boss.vx;
+            if (boss.x < 300 || boss.x + boss.w > 500) boss.vx = -boss.vx;
+            
+            // Attack
+            boss.attackTimer -= deltaTime;
+            if (boss.attackTimer <= 0) {
+                spawnHazard(boss.x, boss.y + boss.h, 'Redundancy');
+                boss.attackTimer = 2000 + Math.random() * 1000;
+            }
+        }
+        
+        function spawnHazard(x, y, type) {
+            for (const h of hazards) {
+                if (h.type === type && !h.active) {
+                    h.active = true;
+                    h.x = x;
+                    h.y = y;
+                    h.vx = (Math.random() - 0.5) * 4; // Tumble
+                    h.vy = 2;
+                    return;
+                }
+            }
+        }
+
+        function updateHazards(deltaTime) {
+            hazards.forEach(h => {
+                if (h.active) {
+                    if (h.type === 'Slide') {
+                        h.x += h.vx;
+                        if (h.x < -h.w || h.x > gameWidth) h.active = false;
+                    } else if (h.type === 'Redundancy') {
+                        // V2.2 - Tumble physics
+                        h.vy += gravity * 0.5;
+                        h.x += h.vx;
+                        h.y += h.vy;
+                        platforms.forEach(p => {
+                           if (isColliding(h, p) && h.vy > 0) {
+                               const prevBottom = (h.y - h.vy) + h.h;
+                               if(prevBottom <= p.y) {
+                                   h.y = p.y - h.h;
+                                   h.vy = -h.vy * 0.6; // Bounce
+                                   h.vx = h.vx * 0.8;
+                               }
+                           }
+                        });
+                        if (h.y > gameHeight) h.active = false;
+                    }
+                    
+                    // V1.3 - Check for "Safe Zone"
+                    let inSafeZone = false;
+                    for(const z of safeZones) { if (isColliding(player, z)) { inSafeZone = true; break; } }
+                    // V2.22 - Boss Hazard ignores safe zones
+                    if (h.type === 'Redundancy') inSafeZone = false; 
+
+                    if (isColliding(player, h) && !player.isInvincible && !inSafeZone) {
+                        handleBurnout();
+                    }
+                } else if (h.type === 'Slide') {
+                    // V1.6 - Fair Spawn Logic
+                    h.timer -= deltaTime;
+                    if (h.timer <= 0) {
+                        const spawnY = h.baseY;
+                        if (Math.abs(spawnY - player.y) > 50) { // 50px buffer
+                            h.active = true; h.y = spawnY;
+                            h.vx = h.speed * (Math.random() > 0.5 ? 1 : -1);
+                            h.x = h.vx > 0 ? -h.w : gameWidth;
+                            h.timer = h.nextSpawn;
+                        } else { h.timer = 1000; }
+                    }
+                }
+            });
+        }
+        
+        function updatePuzzles() {
+            // V2.1 - Shredder Logic
+            let shredderActivated = false;
+            submitButtons.forEach(b => {
+                // V2.38 - Check for stomp
+                const prevPlayerBottom = (player.y - player.vy) + player.height;
+                if (!b.isHit && b.target !== undefined && isColliding(player, b) && player.vy > 0 && prevPlayerBottom <= b.y + 5) {
+                    b.isHit = true; // V2.22 - Use isHit
+                    shredders[b.target].isActive = true;
+                    shredders[b.target].timer = 1000; // Active for 1s
+                    playSound('shred');
+                }
+            });
+            
+            shredders.forEach(s => {
+                if (s.isActive) {
+                    s.timer -= 16; // approx 16ms per frame
+                    if (s.timer <= 0) s.isActive = false;
+                    
+                    enemies.forEach(e => {
+                        // V2.12 - Enemy only
+                        if (e.type === 'HR' && isColliding(e, s)) {
+                            e.toRemove = true;
+                            score += 500;
+                            spawnParticle(e.x + e.w/2, e.y + e.h/2, 'poof');
+                        }
+                    });
+                }
+            });
+        }
+        
+        function updateCollectibles() {
+            collectibles.forEach(c => {
+                // V2.33 BUGFIX: Use correct collision check
+                if (!c.collected && isColliding(player, { ...c, x: c.x, y: c.y, w: c.r*2, h: c.r*2 })) {
+                    c.collected = true;
+                    collectedSalary += 100;
+                    score += 100;
+                    spawnParticle(c.x, c.y, 'score'); // V2.3
+                    playSound('coin');
+                }
+            });
+        }
+
+        function updatePowerUps() {
+            powerUps.forEach(p => {
+                if (!p.collected && isColliding(player, p)) {
+                    if (p.type === 'Coffee') {
+                        p.collected = true;
+                        if (!player.isCaffeinated) { // V1.5 fix
+                            player.isCaffeinated = true;
+                            player.caffeineTimer = caffeineDuration;
+                            player.jumpForce = 13;
+                            playMusic('caffeine');
+                            playSound('powerup');
+                        } else {
+                            score += 100; // Already caffeinated
+                        }
+                    }
+                }
+            });
+        }
+        
+        function checkGoal() {
+            // V2.38 BUGFIX: Boss level (4) bypasses salary check
+            const bossLevelWin = (currentLevelIndex === 4 && !goal.isBlocked);
+            if ((collectedSalary >= levelSalaryGoal || bossLevelWin) && isColliding(player, goal)) {
+                
+                if(bossLevelWin && collectedSalary === 0) { // Add score for boss
+                    collectedSalary = 1; // Mark as "complete"
+                }
+
+                gameState = 'LEVEL_CLEAR';
+                score += bonus;
+                if (score > highScore) highScore = score;
+                stopBonusTimer();
+                playMusic('level_clear');
+                showMessage('PROMOTION!', `LEVEL ${currentLevelIndex + 1} COMPLETE!\nBONUS: ${bonus}\nSCORE: ${score}`, 'Next Level');
+            }
+        }
+        
+        function checkBossWin() {
+            if (currentLevelIndex !== 4 || !boss || !boss.alive) return;
+            
+            // Check submit buttons
+            let buttonsHit = 0;
+            submitButtons.forEach(b => {
+                const prevPlayerBottom = (player.y - player.vy) + player.height;
+                if (!b.isHit && isColliding(player, b) && player.vy > 0 && prevPlayerBottom <= b.y + 5) {
+                    b.isHit = true; // V2.22 - Bug fix
+                    playSound('clang'); // Hit a server
+                }
+                if (b.isHit) buttonsHit++;
+            });
+            
+            if (buttonsHit === 4) {
+                // YOU WIN!
+                boss.alive = false;
+                goal.isBlocked = false;
+                // Make boss "fall"
+                boss.vy = 2; // V2.38 - Fix
+                boss.vx = 0;
+            }
+        }
+
+        // --- Game Flow & State ---
+        
+        function handleBurnout() {
+            if (player.isInvincible) return;
+
+            lives--;
+            playSound('burnout');
+            player.isInvincible = true;
+            player.invincibilityTimer = 1500;
+            
+            if (lives <= 0) {
+                gameState = 'GAME_OVER';
+                stopBonusTimer();
+                stopMusic();
+                playMusic('game_over');
+                showMessage('YOU\'RE FIRED!', `See You Monday.\nFINAL SCORE: ${score}`, 'Retry');
+            } else {
+                loadLevel(currentLevelIndex); // Just reset level
+            }
+        }
+
+        function loadLevel(levelIndex) {
+            const level = levels[levelIndex];
+            
+            player.x = level.playerStart.x; player.y = level.playerStart.y;
+            player.vx = 0; player.vy = 0;
+            
+            platforms = (level.platforms || []).map(p => ({...p}));
+            ladders = (level.ladders || []).map(l => ({...l, w: 14}));
+            
+            enemies = (level.enemies || []).map(e => ({
+                ...e, w: 25, h: 25, vx: e.speed,
+                hoverText: e.type === 'Meeting' ? 'MEETING' : (e.type === 'Client Call' ? 'CALL' : (e.type === 'HR' ? 'HR' : null)), // V2.1
+                ai: e.ai || 'patrol', invincible: e.invincible || false
+            }));
+            
+            collectibles = (level.collectibles || []).map(c => ({ ...c, w: 10, h: 10, r: 5, collected: false }));
+            powerUps = (level.powerUps || []).map(p => ({ ...p, w: 15, h: 20, collected: false }));
+            hazards = (level.hazards || []).map(h => ({ ...h, w: 30, h: 20, x: -100, baseY: h.y, active: false, timer: h.nextSpawn, vx: h.speed }));
+            safeZones = (level.safeZones || []).map(z => ({...z}));
+            submitButtons = (level.submitButtons || []).map(b => ({...b, isHit: false})); // V2.2
+            shredders = (level.shredders || []).map(s => ({...s, isActive: false, timer: 0})); // V2.1
+            
+            goal = {...(level.goal || {x:750, y:50, w:40, h:40})};
+            
+            boss = level.boss ? {...level.boss, alive: true} : null; // V2.2
+            
+            totalSalaryInLevel = collectibles.length * 100;
+            levelSalaryGoal = totalSalaryInLevel * level.salaryGoalPercent;
+            if (level.name === "C-SUITE") levelSalaryGoal = 1; // Just need to win
+            collectedSalary = 0;
+            
+            bonus = level.bonus || 5000;
+            startBonusTimer();
+        }
+        
+        function startGame() {
+            score = 0;
+            lives = 3;
+            currentLevelIndex = 0; // REBUILD: Start from Level 1
+            loadLevel(currentLevelIndex);
+            gameState = 'PLAYING';
+            hideMessage();
+        }
+        
+        function nextLevel() {
+            stopMusic(); // V2.32
+            currentLevelIndex++;
+            if (currentLevelIndex >= levels.length) {
+                gameState = 'GAME_OVER';
+                playMusic('level_clear'); // Play win jingle
+                showMessage('YOU\'RE THE CEO!', `You beat the game!\nFINAL SCORE: ${score}`, 'Play Again');
+                currentLevelIndex = 0;
+            } else {
+                loadLevel(currentLevelIndex);
+                gameState = 'PLAYING';
+                hideMessage();
+            }
+        }
+
+        function startBonusTimer() { stopBonusTimer(); bonusTimer = setInterval(() => { if (bonus > 0 && gameState === 'PLAYING') bonus -= 10; if (bonus < 0) bonus = 0; }, 100); }
+        function stopBonusTimer() { clearInterval(bonusTimer); }
+
+        // --- Utility Functions ---
+        
+        function isColliding(rect1, rect2) {
+            // V2.33 BUGFIX: Use correct player width/height
+            const r1w = rect1.width || rect1.w || (rect1.r ? rect1.r * 2 : 0);
+            const r1h = rect1.height || rect1.h || (rect1.r ? rect1.r * 2 : 0);
+            const r2w = rect2.w || (rect2.r ? rect2.r * 2 : 0);
+            const r2h = rect2.h || (rect2.r ? rect2.r * 2 : 0);
+            return ( rect1.x < rect2.x + r2w && rect1.x + r1w > rect2.x && rect1.y < rect2.y + r2h && rect1.y + r1h > rect2.y );
+        }
+        
+        function resizeCanvas() { canvas.width = 800; canvas.height = 600; gameWidth = canvas.width; gameHeight = canvas.height; }
+        
+        function showMessage(title, text, buttonText) {
+            messageTitle.innerText = title;
+            messageText.innerHTML = text.replace(/\n/g, '<br>'); // V2.1 - Allow line breaks
+            messageButton.innerText = buttonText;
+            messageBox.style.display = 'block';
+        }
+        
+        function hideMessage() { messageBox.style.display = 'none'; }
+        
+        messageButton.onclick = () => {
+            // V2.3 - Audio Context Start
+            if (!audioInitialized) {
+                Tone.start();
+                initAudio();
+            }
+            if (gameState === 'TITLE' || gameState === 'GAME_OVER') {
+                startGame();
+            } else if (gameState === 'LEVEL_CLEAR') {
+                nextLevel();
+            }
+        };
+
+        // --- Main Game Loop ---
+        
+        let lastTime = 0;
+        function gameLoop(timestamp) {
+            const deltaTime = timestamp - lastTime;
+            lastTime = timestamp;
+
+            if (!gameWidth || !gameHeight) { requestAnimationFrame(gameLoop); return; }
+            
+            ctx.clearRect(0, 0, gameWidth, gameHeight);
+            
+            drawPlatforms();
+            drawLadders();
+            drawSafeZones();
+            drawGoal();
+            drawCollectibles();
+            drawPowerUps();
+            drawEnemies();
+            drawHazards(); // V2.37 BUGFIX
+            drawBoss();
+            drawPuzzles(); // V2.37 BUGFIX
+            drawPlayer();
+            drawParticles();
+            
+            if (gameState === 'PLAYING') {
+                updatePlayer(deltaTime);
+                updateEnemies();
+                updateBoss(deltaTime);
+                updateHazards(deltaTime);
+                updatePuzzles();
+                updateCollectibles();
+                updatePowerUps();
+                checkBossWin(); // Must check before checkGoal
+                checkGoal();
+            }
+            
+            updateParticles(); // V1.6
+            drawHUD();
+            
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- Event Listeners ---
+        
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = true;
+            if (e.code === 'ArrowRight') keys.ArrowRight = true;
+            if (e.code === 'ArrowUp') keys.ArrowUp = true;
+            if (e.code === 'ArrowDown') keys.ArrowDown = true;
+            if (e.code === 'Space') keys.Space = true;
+        });
+        
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = false;
+            if (e.code === 'ArrowRight') keys.ArrowRight = false;
+            if (e.code === 'ArrowUp') keys.ArrowUp = false;
+            if (e.code === 'ArrowDown') keys.ArrowDown = false;
+            if (e.code === 'Space') keys.Space = false;
+        });
+
+        // --- Init ---
+        
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+        initParticlePool();
+        showMessage('CORPORATE LADDER', 'Climb the ladder. Stomp on meetings. Collect your salary. Don\'t burnout.', 'Start Game');
+        requestAnimationFrame(gameLoop);
+
+    </script>
+</body>
+</html>
